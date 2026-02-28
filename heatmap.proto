@@ -1,0 +1,114 @@
+syntax = "proto3";
+
+package heatmap;
+
+// ---------------------------------------------------------------------------
+// Heatmap Service
+//
+// The ML-Orchestration gateway calls:
+//   1. ProcessFrame  - once per video frame for both fighters
+//   2. GetAnalytics  - after all frames are sent to retrieve computed stats
+// ---------------------------------------------------------------------------
+
+service HeatmapService {
+  rpc ProcessFrame   (ProcessFrameRequest)  returns (ProcessFrameResponse);
+  rpc GetAnalytics   (AnalyticsRequest)     returns (AnalyticsResponse);
+  rpc ResetRound     (ResetRequest)         returns (ResetResponse);
+}
+
+// ---------------------------------------------------------------------------
+// Shared types
+// ---------------------------------------------------------------------------
+
+// One fighter's data for a single frame (from SAM 2 output)
+message FighterFrame {
+  int32  track_id  = 1;          // SAM 2 track id (1=red, 2=blue)
+  int32  frame     = 2;          // frame index (0-based)
+  repeated float bbox    = 3;    // [x_min, y_min, x_max, y_max]  (4 floats)
+  repeated float img_pos = 4;    // [x, y] bottom-center of bbox  (2 floats)
+}
+
+// Ring calibration + round metadata — sent once per round (or per frame)
+message RoundMetadata {
+  string fight          = 1;
+  int32  round          = 2;
+  float  fps            = 3;
+  int32  total_frames   = 4;
+  // 4 ring corners in image pixel space: TL, TR, BR, BL  (8 floats total)
+  repeated float ring_corners_img  = 5;
+  // 3x3 homography matrix row-major  (9 floats total)
+  repeated float homography_matrix = 6;
+}
+
+// ---------------------------------------------------------------------------
+// ProcessFrame
+// ---------------------------------------------------------------------------
+
+message ProcessFrameRequest {
+  RoundMetadata metadata = 1;
+  FighterFrame  red      = 2;
+  FighterFrame  blue     = 3;
+}
+
+message ProcessFrameResponse {
+  bool   success = 1;
+  string message = 2;
+  int32  frames_received = 3;   // running total stored for this round
+}
+
+// ---------------------------------------------------------------------------
+// GetAnalytics
+// ---------------------------------------------------------------------------
+
+message AnalyticsRequest {
+  string fight = 1;
+  int32  round = 2;
+}
+
+// Per-fighter movement stats
+message FighterStats {
+  float total_distance  = 1;   // ring units
+  float avg_speed       = 2;   // ring units / second
+  float pressure_pct    = 3;   // % of frames applying pressure
+  float retreat_pct     = 4;   // % of frames retreating
+  string dominant_zone  = 5;   // e.g. "Mid-Center"
+}
+
+message AnalyticsResponse {
+  bool   success = 1;
+  string message = 2;
+
+  // Heatmap grids — 25x25 bins, row-major (625 floats each)
+  repeated float red_heatmap  = 3;
+  repeated float blue_heatmap = 4;
+  int32          heatmap_bins = 5;   // always 25
+
+  // Zone control — 3x3 grid, row-major (9 floats each)
+  repeated float red_zone_control  = 6;
+  repeated float blue_zone_control = 7;
+
+  // Movement summaries
+  FighterStats red_stats  = 8;
+  FighterStats blue_stats = 9;
+
+  // Raw ring_pos lists for downstream consumers
+  // Flat [x0,y0, x1,y1, ...] pairs
+  repeated float red_ring_positions  = 10;
+  repeated float blue_ring_positions = 11;
+
+  int32 total_frames_processed = 12;
+}
+
+// ---------------------------------------------------------------------------
+// ResetRound
+// ---------------------------------------------------------------------------
+
+message ResetRequest {
+  string fight = 1;
+  int32  round = 2;
+}
+
+message ResetResponse {
+  bool   success = 1;
+  string message = 2;
+}
